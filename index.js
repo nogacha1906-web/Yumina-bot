@@ -1,6 +1,6 @@
-const { Readable } = require('stream');
+const fs = require('fs');
 const { Client, GatewayIntentBits } = require('discord.js');
-const { joinVoiceChannel, createAudioPlayer, createAudioResource, AudioPlayerStatus, StreamType, getVoiceConnection } = require('@discordjs/voice');
+const { joinVoiceChannel, createAudioPlayer, createAudioResource, AudioPlayerStatus, VoiceConnectionStatus, getVoiceConnection } = require('@discordjs/voice');
 
 const client = new Client({
   intents: [GatewayIntentBits.Guilds, GatewayIntentBits.GuildMessages, GatewayIntentBits.MessageContent, GatewayIntentBits.GuildVoiceStates]
@@ -11,7 +11,7 @@ let player = null;
 
 client.once('clientReady', () => console.log(`Yumina online! ${client.user.tag}`));
 
-// ===== FUNGSI SUARA (FISH AUDIO GRATIS) =====
+// ===== SUARA - FISH AUDIO (LEWAT FILE BIAR BUNYI DI HP) =====
 async function speakText(guild, channel, text) {
   try {
     if (!connection || connection.joinConfig.channelId !== channel.id) {
@@ -22,7 +22,6 @@ async function speakText(guild, channel, text) {
       connection.subscribe(player);
       console.log('Join voice baru:', channel.id);
     }
-    // Paksa unmute
     if (guild.members.me?.voice) {
       if (guild.members.me.voice.serverMute) await guild.members.me.voice.setMute(false).catch(()=>{});
       if (guild.members.me.voice.serverDeaf) await guild.members.me.voice.setDeaf(false).catch(()=>{});
@@ -43,15 +42,17 @@ async function speakText(guild, channel, text) {
     console.log('Dapet audio:', buf.length);
     if (buf.length < 1000) return false;
 
-    const resource = createAudioResource(Readable.from(buf), { inputType: StreamType.Arbitrary, inlineVolume: true });
+    // Tulis ke file dulu, ini yang bikin bunyi di HP
+    fs.writeFileSync('/tmp/yumina.mp3', buf);
+    const resource = createAudioResource('/tmp/yumina.mp3', { inlineVolume: true });
     resource.volume.setVolume(1.0);
     player.play(resource);
-    player.once(AudioPlayerStatus.Playing, () => console.log('SUDAH BUNYI!'));
+    player.once(AudioPlayerStatus.Playing, () => console.log('SUDAH BUNYI LEWAT FILE!'));
     return true;
   } catch(e) { console.log('TTS Error:', e.message); return false; }
 }
 
-// ===== FUNGSI OTAK (GROQ) =====
+// ===== OTAK - GROQ =====
 async function getAIReply(userText, userName) {
   try {
     const res = await fetch('https://api.groq.com/openai/v1/chat/completions', {
@@ -60,7 +61,7 @@ async function getAIReply(userText, userName) {
       body: JSON.stringify({
         model: 'llama-3.3-70b-versatile',
         messages: [
-          { role: 'system', content: `Kamu adalah Yumina, pacar virtual yang manja, lucu, sayang banget sama ${userName} (panggil dia aa / touya). Jawab dengan bahasa Indonesia gaul, singkat, manja, pake emoji dikit. Jangan panjang-panjang, maksimal 2 kalimat.` },
+          { role: 'system', content: `Kamu adalah Yumina, pacar virtual yang manja, lucu, sayang banget sama ${userName} (panggil dia aa / touya). Jawab dengan bahasa Indonesia gaul, singkat, manja, pake emoji dikit. Maksimal 2 kalimat.` },
           { role: 'user', content: userText }
         ],
         max_tokens: 150,
@@ -75,7 +76,6 @@ async function getAIReply(userText, userName) {
 client.on('messageCreate', async (msg) => {
   if (msg.author.bot) return;
 
-  // --- COMMAND VOICE ---
   if (msg.content === '!join') {
     if (!msg.member.voice.channel) return msg.reply('Masuk voice dulu aa!');
     connection = joinVoiceChannel({ channelId: msg.member.voice.channel.id, guildId: msg.guild.id, adapterCreator: msg.guild.voiceAdapterCreator, selfDeaf: false, selfMute: false });
@@ -92,11 +92,11 @@ client.on('messageCreate', async (msg) => {
     const m = await msg.reply('Siap aa, Yumina ngomong dulu ya...');
     const ok = await speakText(msg.guild, msg.member.voice.channel, teks);
     if (ok) await m.edit(`Yumina: ${teks}`);
-    else await m.edit('Gagal bikin suara, cek log Railway (kalau 402, voice itu gak support model gratis)');
+    else await m.edit('Gagal bikin suara, cek log Railway');
     return;
   }
 
-  // --- MENTION / CHAT + AUTO NGOMONG ---
+  // MENTION / REPLY + AUTO NGOMONG
   const isMention = msg.mentions.has(client.user);
   const isReplyToBot = msg.reference && (await msg.fetchReference().catch(()=>null))?.author?.id === client.user.id;
 
@@ -104,7 +104,6 @@ client.on('messageCreate', async (msg) => {
     const cleanText = msg.content.replace(/<@!?\d+>/g, '').trim() || 'halo';
     const reply = await getAIReply(cleanText, msg.author.username);
     await msg.reply(reply);
-    // Kalau user lagi di voice, otomatis ngomong juga
     if (msg.member.voice.channel) {
       await speakText(msg.guild, msg.member.voice.channel, reply);
     }
