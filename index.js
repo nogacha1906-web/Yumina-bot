@@ -1,5 +1,5 @@
 const { Client, GatewayIntentBits } = require('discord.js');
-const { joinVoiceChannel, createAudioPlayer, createAudioResource, AudioPlayerStatus, getVoiceConnection } = require('@discordjs/voice');
+const { joinVoiceChannel, createAudioPlayer, createAudioResource, getVoiceConnection } = require('@discordjs/voice');
 const fs = require('fs');
 
 const client = new Client({
@@ -8,7 +8,12 @@ const client = new Client({
 
 const DISCORD_TOKEN = process.env.DISCORD_TOKEN;
 const FISH_KEY = process.env.FISH_KEY;
-const YUMINA_ID = "f93821dbcde1465ea30e92a14787170e";
+
+// Yumina asli + kembarannya yang mirip
+const VOICE_IDS = [
+  "f93821dbcde1465ea30e92a14787170e",
+  "59cb5987c7a44c9eb79bb9c8a341b5c8"
+];
 
 let player = createAudioPlayer();
 
@@ -39,8 +44,7 @@ client.on('messageCreate', async (message) => {
 
   if (cmd === '!ngomong') {
     const text = args.join(' ');
-    if (!text) return message.reply("Mau ngomong apa? Contoh: `!ngomong halo touya`");
-    
+    if (!text) return message.reply("Mau ngomong apa?");
     const vc = message.member?.voice.channel;
     if (!vc) return message.reply("Join voice dulu aa!");
 
@@ -52,36 +56,34 @@ client.on('messageCreate', async (message) => {
 
     const loading = await message.reply(`Yumina lagi mikir: "${text}"...`);
     
-    // Retry 4x kalau 503
-    for (let i = 1; i <= 4; i++) {
+    for (const voiceId of VOICE_IDS) {
       try {
-        console.log(`Coba Fish ke-${i}...`);
+        console.log(`Coba voice ${voiceId.slice(0,8)} model free...`);
         const res = await fetch("https://api.fish.audio/v1/tts", {
           method: "POST",
-          headers: { "Authorization": `Bearer ${FISH_KEY}`, "Content-Type": "application/json" },
+          headers: { 
+            "Authorization": `Bearer ${FISH_KEY}`, 
+            "Content-Type": "application/json",
+            "model": "s2.1-pro-free"
+          },
           body: JSON.stringify({
             text: text,
-            reference_id: YUMINA_ID,
+            reference_id: voiceId,
             format: "mp3",
             mp3_bitrate: 128,
             latency: "normal"
           })
         });
 
-        if (res.status === 503) {
-          console.log(`Fish penuh, coba lagi ${i}/4...`);
-          await new Promise(r => setTimeout(r, 3000 * i));
+        if (!res.ok) {
+          const t = await res.text();
+          console.log("Fish Error:", res.status, t.slice(0,200));
           continue;
         }
 
-        if (!res.ok) {
-          const errText = await res.text();
-          console.log("Fish Error:", res.status, errText);
-          throw new Error(`Fish ${res.status}: ${errText.slice(0,100)}`);
-        }
-
-        const buffer = await res.buffer();
-        if (buffer.length < 1000) throw new Error("Suara kosong");
+        const arrayBuffer = await res.arrayBuffer();
+        const buffer = Buffer.from(arrayBuffer);
+        if (buffer.length < 1000) continue;
 
         fs.writeFileSync("yumina.mp3", buffer);
         const resource = createAudioResource("yumina.mp3");
@@ -90,12 +92,10 @@ client.on('messageCreate', async (message) => {
         return;
 
       } catch (e) {
-        console.log("Gagal percobaan", i, e.message);
-        if (i === 4) {
-          await loading.edit(`Fish lagi penuh banget (503) aa, coba lagi 1 menit ya. Di web bisa karena beda jalur sama bot.`);
-        }
+        console.log("Gagal:", e.message);
       }
     }
+    await loading.edit(`Masih gagal aa, coba lagi ya!`);
   }
 });
 
