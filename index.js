@@ -1,6 +1,10 @@
 const { Client, GatewayIntentBits } = require('discord.js');
 const { joinVoiceChannel, createAudioPlayer, createAudioResource, getVoiceConnection } = require('@discordjs/voice');
+const ffmpeg = require('ffmpeg-static');
 const fs = require('fs');
+
+// Kasih tau Discord dimana ffmpeg nya
+process.env.FFMPEG_PATH = ffmpeg;
 
 const client = new Client({
   intents: [GatewayIntentBits.Guilds, GatewayIntentBits.GuildMessages, GatewayIntentBits.MessageContent, GatewayIntentBits.GuildVoiceStates]
@@ -9,16 +13,17 @@ const client = new Client({
 const DISCORD_TOKEN = process.env.DISCORD_TOKEN;
 const FISH_KEY = process.env.FISH_KEY;
 
-// Yumina asli + kembaran mirip
 const VOICE_IDS = [
   "f93821dbcde1465ea30e92a14787170e",
   "59cb5987c7a44c9eb79bb9c8a341b5c8"
 ];
 
 let player = createAudioPlayer();
+player.on('error', e => console.log("Player Error:", e.message));
 
 client.once('ready', () => {
   console.log(`Yumina online! Login sebagai ${client.user.tag}`);
+  console.log(`FFMPEG di: ${ffmpeg}`);
 });
 
 client.on('messageCreate', async (message) => {
@@ -38,7 +43,7 @@ client.on('messageCreate', async (message) => {
     });
     player = createAudioPlayer();
     conn.subscribe(player);
-    return message.reply("Yumina udah join! Tanda mute udah ilang kan? Coba `!ngomong halo touya`");
+    return message.reply("Yumina udah join! Tanda mute ilang kan? Coba `!ngomong halo touya`");
   }
 
   if (cmd === '!leave') {
@@ -51,7 +56,7 @@ client.on('messageCreate', async (message) => {
     const text = args.join(' ');
     if (!text) return message.reply("Mau ngomong apa? Contoh: `!ngomong halo touya`");
     const vc = message.member?.voice.channel;
-    if (!vc) return message.reply("Join voice dulu aa!");
+    if (!vc) return message.reply("Join voice dulu aa! Yumina gak denger kalau aa gak di voice.");
 
     let conn = getVoiceConnection(message.guild.id);
     if (!conn) {
@@ -63,15 +68,13 @@ client.on('messageCreate', async (message) => {
         selfMute: false
       });
       conn.subscribe(player);
-    } else {
-      // Paksa unmute kalau masih ke-mute
-      try { conn.rejoin({ selfDeaf: false, selfMute: false }); } catch(e) {}
     }
 
     const loading = await message.reply(`Yumina lagi mikir: "${text}"...`);
     
     for (const voiceId of VOICE_IDS) {
       try {
+        console.log(`Coba voice ${voiceId.slice(0,8)}...`);
         const res = await fetch("https://api.fish.audio/v1/tts", {
           method: "POST",
           headers: { 
@@ -96,11 +99,14 @@ client.on('messageCreate', async (message) => {
 
         const arrayBuffer = await res.arrayBuffer();
         const buffer = Buffer.from(arrayBuffer);
+        console.log("Dapet audio, ukuran:", buffer.length);
         if (buffer.length < 1000) continue;
 
         fs.writeFileSync("yumina.mp3", buffer);
-        const resource = createAudioResource("yumina.mp3");
+        const resource = createAudioResource("yumina.mp3", { inlineVolume: true });
+        resource.volume.setVolume(1.0);
         player.play(resource);
+        console.log("LAGI MUTEK SUARA...");
         await loading.edit(`Yumina: "${text}"`);
         return;
 
@@ -108,7 +114,7 @@ client.on('messageCreate', async (message) => {
         console.log("Gagal:", e.message);
       }
     }
-    await loading.edit(`Masih gagal aa, coba lagi 1 menit ya!`);
+    await loading.edit(`Duh aa, Fish lagi penuh semua. Coba lagi 1 menit ya!`);
   }
 });
 
