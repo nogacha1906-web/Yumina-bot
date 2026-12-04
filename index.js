@@ -9,7 +9,7 @@ const client = new Client({
 const DISCORD_TOKEN = process.env.DISCORD_TOKEN;
 const FISH_KEY = process.env.FISH_KEY;
 
-// Yumina asli + kembarannya yang mirip
+// Yumina asli + kembaran mirip
 const VOICE_IDS = [
   "f93821dbcde1465ea30e92a14787170e",
   "59cb5987c7a44c9eb79bb9c8a341b5c8"
@@ -29,11 +29,16 @@ client.on('messageCreate', async (message) => {
   if (cmd === '!join') {
     const vc = message.member?.voice.channel;
     if (!vc) return message.reply("Aa join voice dulu!");
-    joinVoiceChannel({ channelId: vc.id, guildId: vc.guild.id, adapterCreator: vc.guild.voiceAdapterCreator });
+    const conn = joinVoiceChannel({ 
+      channelId: vc.id, 
+      guildId: vc.guild.id, 
+      adapterCreator: vc.guild.voiceAdapterCreator,
+      selfDeaf: false,
+      selfMute: false
+    });
     player = createAudioPlayer();
-    const conn = getVoiceConnection(vc.guild.id);
     conn.subscribe(player);
-    return message.reply("Yumina udah join! Coba `!ngomong halo touya`");
+    return message.reply("Yumina udah join! Tanda mute udah ilang kan? Coba `!ngomong halo touya`");
   }
 
   if (cmd === '!leave') {
@@ -44,21 +49,29 @@ client.on('messageCreate', async (message) => {
 
   if (cmd === '!ngomong') {
     const text = args.join(' ');
-    if (!text) return message.reply("Mau ngomong apa?");
+    if (!text) return message.reply("Mau ngomong apa? Contoh: `!ngomong halo touya`");
     const vc = message.member?.voice.channel;
     if (!vc) return message.reply("Join voice dulu aa!");
 
     let conn = getVoiceConnection(message.guild.id);
     if (!conn) {
-      conn = joinVoiceChannel({ channelId: vc.id, guildId: vc.guild.id, adapterCreator: vc.guild.voiceAdapterCreator });
+      conn = joinVoiceChannel({ 
+        channelId: vc.id, 
+        guildId: vc.guild.id, 
+        adapterCreator: vc.guild.voiceAdapterCreator,
+        selfDeaf: false,
+        selfMute: false
+      });
       conn.subscribe(player);
+    } else {
+      // Paksa unmute kalau masih ke-mute
+      try { conn.rejoin({ selfDeaf: false, selfMute: false }); } catch(e) {}
     }
 
     const loading = await message.reply(`Yumina lagi mikir: "${text}"...`);
     
     for (const voiceId of VOICE_IDS) {
       try {
-        console.log(`Coba voice ${voiceId.slice(0,8)} model free...`);
         const res = await fetch("https://api.fish.audio/v1/tts", {
           method: "POST",
           headers: { 
@@ -95,7 +108,7 @@ client.on('messageCreate', async (message) => {
         console.log("Gagal:", e.message);
       }
     }
-    await loading.edit(`Masih gagal aa, coba lagi ya!`);
+    await loading.edit(`Masih gagal aa, coba lagi 1 menit ya!`);
   }
 });
 
