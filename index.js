@@ -1,113 +1,100 @@
-const fs = require('fs');
 const { Client, GatewayIntentBits } = require('discord.js');
-const { joinVoiceChannel, createAudioPlayer, createAudioResource, AudioPlayerStatus, VoiceConnectionStatus, getVoiceConnection } = require('@discordjs/voice');
+const { joinVoiceChannel, createAudioPlayer, createAudioResource, AudioPlayerStatus, VoiceConnectionStatus, entersState, StreamType } = require('@discordjs/voice');
+const fs = require('fs');
 
 const client = new Client({
   intents: [GatewayIntentBits.Guilds, GatewayIntentBits.GuildMessages, GatewayIntentBits.MessageContent, GatewayIntentBits.GuildVoiceStates]
 });
 
+const FISH_KEY = process.env.FISH_API_KEY;
+const MODEL_ID = process.env.FISH_MODEL_ID || "c2b8e6e5e8a04c2f9a8d2e5b8a3f7d6c"; // ganti sama model Yumina aa
+
 let connection = null;
-let player = null;
+let player = createAudioPlayer();
 
-client.once('clientReady', () => console.log(`Yumina online! ${client.user.tag}`));
+player.on('stateChange', (oldS, newS) => console.log('PLAYER:', oldS.status, '->', newS.status));
+player.on('error', e => console.log('PLAYER ERROR:', e.message));
 
-// ===== SUARA - FISH AUDIO (LEWAT FILE BIAR BUNYI DI HP) =====
-async function speakText(guild, channel, text) {
-  try {
-    if (!connection || connection.joinConfig.channelId !== channel.id) {
-      if (connection) try { connection.destroy(); } catch(e){}
-      connection = joinVoiceChannel({ channelId: channel.id, guildId: guild.id, adapterCreator: guild.voiceAdapterCreator, selfDeaf: false, selfMute: false });
-      player = createAudioPlayer();
-      player.on('error', e => console.log('Player error:', e.message));
-      connection.subscribe(player);
-      console.log('Join voice baru:', channel.id);
-    }
-    if (guild.members.me?.voice) {
-      if (guild.members.me.voice.serverMute) await guild.members.me.voice.setMute(false).catch(()=>{});
-      if (guild.members.me.voice.serverDeaf) await guild.members.me.voice.setDeaf(false).catch(()=>{});
-    }
+player.on(AudioPlayerStatus.Playing, () => console.log('SUDAH BUNYI LEWAT FILE! ADA IJO NYA!'));
+player.on(AudioPlayerStatus.Idle, () => console.log('SELESAI BUNYI'));
 
-    console.log('Coba voice:', text);
-    const res = await fetch('https://api.fish.audio/v1/tts', {
-      method: 'POST',
-      headers: { 'Authorization': 'Bearer ' + process.env.FISH_API_KEY, 'Content-Type': 'application/json', 'model': 's2.1-pro-free' },
-      body: JSON.stringify({ text: text, reference_id: process.env.FISH_VOICE_ID, format: 'mp3', model: 's2.1-pro-free', mp3_bitrate: 128, normalize: true })
-    });
-    if (!res.ok) { 
-      const t = await res.text(); 
-      console.log('Fish error:', t.slice(0,300)); 
-      return false; 
-    }
-    const buf = Buffer.from(await res.arrayBuffer());
-    console.log('Dapet audio:', buf.length);
-    if (buf.length < 1000) return false;
-
-    // Tulis ke file dulu, ini yang bikin bunyi di HP
-    fs.writeFileSync('/tmp/yumina.mp3', buf);
-    const resource = createAudioResource('/tmp/yumina.mp3', { inlineVolume: true });
-    resource.volume.setVolume(1.0);
-    player.play(resource);
-    player.once(AudioPlayerStatus.Playing, () => console.log('SUDAH BUNYI LEWAT FILE!'));
-    return true;
-  } catch(e) { console.log('TTS Error:', e.message); return false; }
-}
-
-// ===== OTAK - GROQ =====
-async function getAIReply(userText, userName) {
-  try {
-    const res = await fetch('https://api.groq.com/openai/v1/chat/completions', {
-      method: 'POST',
-      headers: { 'Authorization': 'Bearer ' + process.env.GROQ_API_KEY, 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        model: 'llama-3.3-70b-versatile',
-        messages: [
-          { role: 'system', content: `Kamu adalah Yumina, pacar virtual yang manja, lucu, sayang banget sama ${userName} (panggil dia aa / touya). Jawab dengan bahasa Indonesia gaul, singkat, manja, pake emoji dikit. Maksimal 2 kalimat.` },
-          { role: 'user', content: userText }
-        ],
-        max_tokens: 150,
-        temperature: 0.8
-      })
-    });
-    const data = await res.json();
-    return data.choices?.[0]?.message?.content || 'Hmm?';
-  } catch(e) { console.log('Groq error:', e.message); return 'Aku lagi pusing aa, coba lagi ya'; }
+async function getTTS(text) {
+  console.log('Minta TTS:', text);
+  const res = await fetch('https://api.fish.audio/v1/tts', {
+    method: 'POST',
+    headers: { 'Authorization': `Bearer ${FISH_KEY}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ text: text, reference_id: MODEL_ID, format: 'mp3' })
+  });
+  if (!res.ok) {
+    console.log('Fish gagal:', res.status);
+    return null;
+  }
+  const buf = Buffer.from(await res.arrayBuffer());
+  console.log('Dapet audio:', buf.length);
+  return buf;
 }
 
 client.on('messageCreate', async (msg) => {
   if (msg.author.bot) return;
+  const content = msg.content.trim();
 
-  if (msg.content === '!join') {
+  if (content === '!join') {
     if (!msg.member.voice.channel) return msg.reply('Masuk voice dulu aa!');
-    connection = joinVoiceChannel({ channelId: msg.member.voice.channel.id, guildId: msg.guild.id, adapterCreator: msg.guild.voiceAdapterCreator, selfDeaf: false, selfMute: false });
-    player = createAudioPlayer(); player.on('error', e => console.log('Player error:', e.message)); connection.subscribe(player);
-    return msg.reply('Yumina udah join! Coba `!ngomong halo`');
+    connection = joinVoiceChannel({
+      channelId: msg.member.voice.channel.id,
+      guildId: msg.guild.id,
+      adapterCreator: msg.guild.voiceAdapterCreator,
+      selfDeaf: false,
+      selfMute: false
+    });
+    try {
+      await entersState(connection, VoiceConnectionStatus.Ready, 15000);
+      console.log('VOICE READY!');
+      connection.subscribe(player);
+      msg.reply('Yumina udah join! Gas !ngomong');
+    } catch (e) { console.log('Gagal connect:', e.message); msg.reply('Gagal join voice, coba lagi!'); }
   }
-  if (msg.content === '!leave') { 
-    try { getVoiceConnection(msg.guild.id)?.destroy(); connection=null; } catch(e){} 
-    return msg.reply('Dadah aa!'); 
+
+  if (content === '!leave') {
+    if (connection) { connection.destroy(); connection = null; }
+    msg.reply('Yumina cabut dulu ya!');
   }
-  if (msg.content.startsWith('!ngomong ')) {
-    const teks = msg.content.slice(9).trim();
+
+  if (content.startsWith('!ngomong')) {
+    const text = content.replace('!ngomong', '').trim() || 'Halo touya sayang!';
     if (!msg.member.voice.channel) return msg.reply('Masuk voice dulu aa!');
-    const m = await msg.reply('Siap aa, Yumina ngomong dulu ya...');
-    const ok = await speakText(msg.guild, msg.member.voice.channel, teks);
-    if (ok) await m.edit(`Yumina: ${teks}`);
-    else await m.edit('Gagal bikin suara, cek log Railway');
-    return;
-  }
 
-  // MENTION / REPLY + AUTO NGOMONG
-  const isMention = msg.mentions.has(client.user);
-  const isReplyToBot = msg.reference && (await msg.fetchReference().catch(()=>null))?.author?.id === client.user.id;
-
-  if (isMention || isReplyToBot) {
-    const cleanText = msg.content.replace(/<@!?\d+>/g, '').trim() || 'halo';
-    const reply = await getAIReply(cleanText, msg.author.username);
-    await msg.reply(reply);
-    if (msg.member.voice.channel) {
-      await speakText(msg.guild, msg.member.voice.channel, reply);
+    if (!connection) {
+      connection = joinVoiceChannel({
+        channelId: msg.member.voice.channel.id,
+        guildId: msg.guild.id,
+        adapterCreator: msg.guild.voiceAdapterCreator,
+        selfDeaf: false,
+        selfMute: false
+      });
+      await entersState(connection, VoiceConnectionStatus.Ready, 15000);
+      connection.subscribe(player);
     }
-    return;
+
+    msg.reply('Siap aa, Yumina ngomong dulu ya...');
+    const audioBuf = await getTTS(text);
+    if (!audioBuf) return msg.reply('Fish nya lagi error aa, coba lagi!');
+
+    fs.writeFileSync('/tmp/yumina.mp3', audioBuf);
+    console.log('File ditulis:', fs.statSync('/tmp/yumina.mp3').size);
+
+    const resource = createAudioResource('/tmp/yumina.mp3', {
+      inputType: StreamType.Arbitrary,
+      inlineVolume: true
+    });
+    resource.volume.setVolume(1.0);
+    player.play(resource);
+  }
+
+  // CHAT BIASA - tetep jawab kaya biasa
+  if (!content.startsWith('!')) {
+    // Biarin logic chat AI aa yang lama disini, atau simple reply:
+    // msg.reply('Halo touya!'); // hapus // ini kalau mau pake AI lama
   }
 });
 
