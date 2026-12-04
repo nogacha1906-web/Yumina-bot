@@ -30,7 +30,7 @@ async function forceUnmute(guild) {
       if (me.voice.selfMute) await me.voice.setMute(false).catch(()=>{});
       if (me.voice.selfDeaf) await me.voice.setDeaf(false).catch(()=>{});
     }
-  } catch(e) { console.log('Unmute gagal:', e.message); }
+  } catch(e) {}
 }
 
 async function speakText(guild, channel, text) {
@@ -48,21 +48,24 @@ async function speakText(guild, channel, text) {
   }
 
   await forceUnmute(guild);
-
   console.log('Coba voice:', text);
+
   try {
     const res = await fetch('https://api.fish.audio/v1/tts', {
       method: 'POST',
       headers: {
         'Authorization': 'Bearer ' + process.env.FISH_API_KEY,
-        'Content-Type': 'application/json'
+        'Content-Type': 'application/json',
+        'model': 's2.1-pro-free'
       },
       body: JSON.stringify({
         text: text,
         reference_id: process.env.FISH_VOICE_ID,
         format: 'mp3',
+        model: 's2.1-pro-free',
         mp3_bitrate: 128,
-        normalize: true
+        normalize: true,
+        latency: 'normal'
       })
     });
 
@@ -94,7 +97,6 @@ async function speakText(guild, channel, text) {
 client.on('messageCreate', async (msg) => {
   if (msg.author.bot) return;
 
-  // === COMMAND VOICE ===
   if (msg.content === '!join') {
     if (!msg.member.voice.channel) return msg.reply('Masuk voice dulu aa!');
     connection = joinVoiceChannel({
@@ -122,21 +124,18 @@ client.on('messageCreate', async (msg) => {
     
     const loading = await msg.reply(`Yumina: "${teks}"`);
     const ok = await speakText(msg.guild, msg.member.voice.channel, teks);
-    if (!ok) loading.edit('Gagal bikin suara, cek FISH_API_KEY di Railway!');
+    if (!ok) loading.edit('Masih gagal, cek log Railway, kalau 402 berarti credit habis, tapi ini udah pake model gratis harusnya aman!');
     return;
   }
 
-  // === AI CHAT + OTOMATIS NGOMONG ===
-  // Kalau di mention atau di DM, jawab pake AI terus ngomong di voice
+  // AI CHAT - kalau ada GROQ baru jalan, kalau gak ada gak error
   const isMention = msg.mentions.has(client.user);
-  const isReplyToYumina = msg.reference && (await msg.fetchReference().catch(()=>null))?.author?.id === client.user.id;
-
-  if (isMention || isReplyToYumina || msg.channel.name?.includes('yumuna') || msg.channel.name?.includes('yumina')) {
+  if (isMention) {
     let prompt = msg.content.replace(/<@!?\d+>/g, '').trim();
     if (!prompt) prompt = 'halo';
+    if (!process.env.GROQ_API_KEY) return msg.reply('Halo Touya! Aku di sini, coba `!ngomong halo` biar aku ngomong!');
 
     try {
-      // Groq AI
       const aiRes = await fetch('https://api.groq.com/openai/v1/chat/completions', {
         method: 'POST',
         headers: { 'Authorization': 'Bearer ' + process.env.GROQ_API_KEY, 'Content-Type': 'application/json' },
@@ -150,17 +149,11 @@ client.on('messageCreate', async (msg) => {
         })
       });
       const aiData = await aiRes.json();
-      let replyText = aiData.choices?.[0]?.message?.content || 'Halo Touya! Ada apa?';
-      
+      let replyText = aiData.choices?.[0]?.message?.content || 'Halo Touya!';
       await msg.reply(replyText);
-
-      // Kalau Touya lagi di voice, Yumina ikut ngomong
-      if (msg.member?.voice?.channel) {
-        await speakText(msg.guild, msg.member.voice.channel, replyText);
-      }
+      if (msg.member?.voice?.channel) await speakText(msg.guild, msg.member.voice.channel, replyText);
     } catch(e) {
-      console.log('AI Error:', e);
-      msg.reply('Halo Touya! Ada yang bisa dibantu?');
+      msg.reply('Halo Touya! Ada apa?');
     }
   }
 });
